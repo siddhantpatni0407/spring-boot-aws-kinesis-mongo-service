@@ -1,0 +1,81 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: spring-boot-aws-kinesis-mongo-service
+  # Spring Boot 4: the connection settings are "spring.mongodb.*" (before Spring Boot 4: "spring.data.mongodb.*").
+  mongodb:
+    # Default works when you run the app on your machine (IDE) and Mongo in Docker. docker-compose publishes it on host port 27018,
+    # so mongo-express and this app see the same database. Inside docker-compose the URI is overridden with MONGODB_URI=mongodb://mongo:27017/device_details_db
+    uri: ${MONGODB_URI:mongodb://localhost:27018/device_details_db}
+  data:
+    mongodb:
+      # OFF on purpose: collections and indexes are created by Liquibase (see db/changelog), not by Spring Data.
+      auto-index-creation: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+demo:
+  liquibase:
+    # Runs the Liquibase changelog against MongoDB at startup, BEFORE the Kinesis consumer starts.
+    enabled: ${LIQUIBASE_ENABLED:true}
+    # Path on the classpath (src/main/resources).
+    change-log: db/changelog/db.changelog-master.xml
+    # Liquibase needs its own connection URL. It must contain the database name.
+    url: ${MONGODB_URI:mongodb://localhost:27018/device_details_db}
+
+  kinesis:
+    # Master switch. Set KINESIS_ENABLED=false to start only the REST + Mongo part.
+    enabled: ${KINESIS_ENABLED:true}
+
+    # Name of the Kinesis stream to read from (and to publish test events to).
+    stream-name: ${KINESIS_STREAM_NAME:demo-device-events}
+
+    # KCL uses this as the NAME OF THE DYNAMODB LEASE TABLE.
+    # Every instance that shares the same application-name shares the same shards (competing consumers).
+    application-name: ${KINESIS_APPLICATION_NAME:kinesis-demo-consumer}
+
+    region: ${AWS_REGION:eu-west-1}
+
+    # Local development: URL of LocalStack, which fakes Kinesis + DynamoDB + CloudWatch.
+    # Leave EMPTY (DEMO_AWS_ENDPOINT=) to talk to real AWS.
+    endpoint: ${DEMO_AWS_ENDPOINT:http://localhost:4566}
+
+    # Credentials. If both are blank and an endpoint is set, dummy credentials are used (LocalStack accepts anything).
+    # If both are blank and no endpoint is set, the standard AWS provider chain is used (env vars, profile, IAM role).
+    access-key: ${AWS_ACCESS_KEY_ID:}
+    secret-key: ${AWS_SECRET_ACCESS_KEY:}
+
+    # Local convenience: create the stream at startup when it does not exist.
+    # In real environments streams are created by infrastructure code, so keep this false there.
+    create-stream-if-missing: ${KINESIS_CREATE_STREAM:true}
+    shard-count: ${KINESIS_SHARD_COUNT:1}
+
+    # Where to start reading when there is NO checkpoint yet (first start only).
+    #   TRIM_HORIZON = oldest record still in the stream (good for demos: you see messages sent before startup)
+    #   LATEST       = only records that arrive after startup
+    initial-position: ${KINESIS_INITIAL_POSITION:TRIM_HORIZON}
+
+    # false = classic polling (GetRecords). true = Enhanced Fan-Out (needs real AWS, LocalStack does not support it).
+    enhanced-fan-out: ${KINESIS_ENHANCED_FAN_OUT:false}
+
+    # false = KCL does not publish its own metrics to CloudWatch (quiet logs for local runs).
+    metrics-enabled: ${KINESIS_METRICS_ENABLED:false}
+
+    # How many times a MongoDB write is retried before the record is given up on.
+    max-db-retries: ${KINESIS_MAX_DB_RETRIES:3}
+
+# Log levels. Format of the lines and the log file are configured in logback-spring.xml.
+logging:
+  level:
+    root: INFO
+    # Our own code. Use DEBUG to see every single record that is parsed.
+    com.sid.app.kinesis: ${APP_LOG_LEVEL:INFO}
+    liquibase: INFO
+    # KCL is chatty at INFO. Raise to INFO if you want to see lease and shard logs.
+    software.amazon.kinesis: ${KCL_LOG_LEVEL:WARN}

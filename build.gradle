@@ -1,0 +1,264 @@
+// No versions in this file. They are all in gradle.properties (plugins are read through settings.gradle).
+plugins {
+    id 'java'
+    // Spring Boot Gradle plugin: adds bootJar / bootRun and manages the versions of the Spring libraries.
+    id 'org.springframework.boot'
+    // Lets us leave out the version of every library that Spring Boot manages (starters, Jackson, Tomcat, ...).
+    id 'io.spring.dependency-management'
+    // Formats the source code during the build (see the spotless block at the end of this file).
+    id 'com.diffplug.spotless'
+}
+
+group = appGroup
+version = appVersion
+
+// Compile for the Java level from gradle.properties with whichever JDK (21 or newer) runs Gradle.
+// No toolchain download is needed.
+java {
+    sourceCompatibility = JavaVersion.toVersion(javaRelease)
+    targetCompatibility = JavaVersion.toVersion(javaRelease)
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = javaRelease.toInteger()
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Overrides the version of a library that Spring Boot manages (the key is the name of the Spring Boot property).
+ext['lombok.version'] = lombokVersion
+ext['liquibase.version'] = liquibaseVersion
+
+// Netty stays on 4.1 because the AWS SDK Netty client does not work with Netty 4.2 (reason: see gradle.properties).
+ext['netty.version'] = nettyVersion
+
+// Integration tests live in their own source set (src/integrationTest). It is declared BEFORE the dependencies
+// block because that block adds libraries to it. More about the test setup at the end of this file.
+sourceSets {
+    integrationTest {
+        java.srcDir 'src/integrationTest/java'
+        resources.srcDir 'src/integrationTest/resources'
+        // The integration tests use the application classes and the shared test helpers of the unit tests.
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+dependencies {
+    // REST API (query stored events, publish test events). Tomcat, Spring MVC and Jackson 3 (JSON) come with it.
+    // Since Spring Boot 4 the starter is called "webmvc" (the old name "web" is only a deprecated alias).
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+
+    // MongoDB access through Spring Data
+    implementation 'org.springframework.boot:spring-boot-starter-data-mongodb'
+
+    // /actuator/health (includes MongoDB health)
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    // Amazon Kinesis Client Library (KCL).
+    // Brings the AWS SDK v2 Kinesis, DynamoDB, CloudWatch and Netty async clients with it.
+    // KCL does shard discovery, lease balancing between instances, and checkpointing.
+    implementation "software.amazon.kinesis:amazon-kinesis-client:${kclVersion}"
+
+    // Liquibase manages the MongoDB schema (collections and indexes) through versioned changesets.
+    // Liquibase itself only knows relational databases, the "liquibase-mongodb" extension adds MongoDB support.
+    // Both artifacts must have exactly the same version (liquibaseVersion in gradle.properties).
+    implementation "org.liquibase:liquibase-core:${liquibaseVersion}"
+    implementation("org.liquibase.ext:liquibase-mongodb:${liquibaseVersion}") {
+        // The extension pulls in liquibase-commercial (Liquibase Pro classes, built for an older core).
+        // It clashes with the core (NoSuchMethodError at startup) and the open source features do not need it.
+        exclude group: 'org.liquibase', module: 'liquibase-commercial'
+    }
+
+    // Lombok generates boilerplate (getters, constructors, loggers) at compile time.
+    compileOnly 'org.projectlombok:lombok'
+    annotationProcessor 'org.projectlombok:lombok'
+
+    // ---- Tests ----
+    // JUnit, Mockito, AssertJ, Awaitility, Spring Test. Used by the unit AND the integration tests.
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // Since Spring Boot 4 the MockMvc support is a separate starter (it contains @AutoConfigureMockMvc).
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+    // Integration tests only: start MongoDB and LocalStack as Docker containers.
+    integrationTestImplementation 'org.testcontainers:testcontainers'
+    integrationTestImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+
+    // Security: a "constraint" does not add a library, it only raises the version of a library that
+    // another dependency (Kafka, KCL, Liquibase) already brings in. Spring Boot does not manage these ones.
+    constraints {
+        implementation("org.xerial.snappy:snappy-java:${snappyVersion}") {
+            because 'CVE-2026-93451, CVE-2026-108106: heap overflow / unbounded allocation'
+        }
+        implementation("at.yawk.lz4:lz4-java:${lz4Version}") {
+            because 'CVE-2026-106451 and others: unsafe temp file extraction, resource exhaustion'
+        }
+        implementation("com.google.guava:guava:${guavaVersion}") {
+            because 'CVE-2026-102554: uncontrolled memory allocation on deserialization'
+        }
+        implementation("org.json:json:${orgJsonVersion}") {
+            because 'CVE-2026-59171: resource exhaustion'
+        }
+    }
+}
+
+// Only build the executable "fat" jar (<project>-<appVersion>.jar), not an extra "-plain" jar.
+jar {
+    enabled = false
+}
+
+// =====================================================================================================================
+// Tests
+//
+//   test             unit tests            src/test/java              fast, no Docker, everything mocked
+//   integrationTest  integration tests     src/integrationTest/java   real MongoDB (+ LocalStack) in Docker
+//   testReport       ONE html report with the results of both            build/reports/tests/all/index.html
+//
+// "gradlew build" runs them all in this order:  format code -> compile -> test -> integrationTest -> report -> jar
+// =====================================================================================================================
+
+
+// Docker image versions of the integration tests come from ".env", the same file docker-compose uses.
+// So the tests run against exactly the MongoDB and LocalStack version you run locally.
+// (Inside the Docker build the file does not exist and no tests run, then the defaults below are used.)
+def dockerEnv = [:]
+def dockerEnvFile = file('.env')
+if (dockerEnvFile.exists()) {
+    dockerEnvFile.eachLine { line ->
+        def entry = line.trim()
+        if (entry && !entry.startsWith('#') && entry.contains('=')) {
+            dockerEnv[entry.substring(0, entry.indexOf('=')).trim()] = entry.substring(entry.indexOf('=') + 1).trim()
+        }
+    }
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    // Logs of the tests go to build/test-logs, not into the logs/ folder of the application.
+    systemProperty 'LOG_DIR', layout.buildDirectory.dir('test-logs').get().asFile.path
+    // Mockito attaches itself to the running JVM. This flag keeps newer JDKs from printing a warning about it.
+    jvmArgs '-XX:+EnableDynamicAgentLoading', '-Xshare:off'
+
+    // One line per test in the console, and a summary at the end of every test task.
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+        showStackTraces = true
+    }
+    afterSuite { descriptor, result ->
+        if (!descriptor.parent) {
+            println "\n${path}: ${result.resultType}  (${result.testCount} tests, ${result.successfulTestCount} passed, " +
+                    "${result.failedTestCount} failed, ${result.skippedTestCount} skipped)\n"
+        }
+    }
+}
+
+def integrationTest = tasks.register('integrationTest', Test) {
+    description = 'Runs the integration tests (real MongoDB and LocalStack in Docker).'
+    group = 'verification'
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    shouldRunAfter tasks.named('test')
+    // Image versions for Testcontainers.
+    systemProperty 'it.mongo.image', dockerEnv.get('MONGO_IMAGE', 'mongo:7')
+    systemProperty 'it.localstack.image', dockerEnv.get('LOCALSTACK_IMAGE', 'localstack/localstack:4.1.1')
+    // Starting containers is slow, never run them in parallel.
+    maxParallelForks = 1
+}
+
+// One html page with the results of the unit tests AND the integration tests.
+def testReport = tasks.register('testReport', TestReport) {
+    description = 'Creates one html report for the unit and the integration tests: build/reports/tests/all/index.html'
+    group = 'verification'
+    destinationDirectory = layout.buildDirectory.dir('reports/tests/all')
+    // Plain folders, NOT the task outputs: then the report does not depend on the test tasks and is still written when
+    // one of them fails (a missing folder is simply skipped).
+    if ((project.findProperty('runUnitTests') ?: 'true').toString().toBoolean() || gradle.startParameter.taskNames.any { it == 'test' || it.endsWith(':test') }) {
+        testResults.from(layout.buildDirectory.dir('test-results/test/binary'))
+    }
+    if (project.findProperty('runIntegrationTests')?.toString()?.toBoolean() || gradle.startParameter.taskNames.any { it.endsWith('integrationTest') }) {
+        testResults.from(layout.buildDirectory.dir('test-results/integrationTest/binary'))
+    }
+    doLast {
+        println "\nTest report (unit + integration): file:///" + destinationDirectory.get().asFile.path.replace('\\', '/') + "/index.html\n"
+    }
+}
+
+// The report is written even when a test fails, so you can open it and see which one.
+tasks.named('test') { finalizedBy testReport }
+integrationTest.configure { finalizedBy testReport }
+
+// Switches from gradle.properties (runUnitTests, runIntegrationTests). A -P option on the command line wins over the file.
+def unitTestsInBuild = (project.findProperty('runUnitTests') ?: 'true').toString().toBoolean()
+def integrationTestsInBuild = project.findProperty('runIntegrationTests')?.toString()?.toBoolean() ?: false
+
+// Unit tests: part of "check" already. With runUnitTests=false the task is skipped inside "gradlew build", but
+// "gradlew test" typed by hand always runs them.
+tasks.named('test') {
+    onlyIf { unitTestsInBuild || gradle.startParameter.taskNames.any { it == 'test' || it.endsWith(':test') } }
+}
+
+// "check" (and therefore "build") runs the unit tests (when switched on), the report and, when the switch is on, the
+// integration tests. The task "integrationTest" itself always works when you call it by hand.
+tasks.named('check') {
+    dependsOn testReport
+    if (!unitTestsInBuild) {
+        doFirst {
+            logger.lifecycle('Unit tests are switched OFF in the build (runUnitTests=false in gradle.properties). ' +
+                    'Run them with: gradlew test   or switch them on: gradlew build -PrunUnitTests=true')
+        }
+    }
+    if (integrationTestsInBuild) {
+        dependsOn integrationTest
+    } else {
+        doFirst {
+            logger.lifecycle('Integration tests are switched OFF in the build (runIntegrationTests=false in gradle.properties). ' +
+                    'Run them with: gradlew integrationTest   or switch them on: gradlew build -PrunIntegrationTests=true')
+        }
+    }
+}
+
+// =====================================================================================================================
+// Code formatting (Spotless)
+//
+// The code is formatted automatically at the start of every build, so the committed code always looks the same.
+// The rules are in config/eclipse-formatter.xml (plain formatting: 4 spaces, 120 columns, NOT Google style).
+//   gradlew spotlessApply     format now, without building
+//   gradlew build -x spotlessApply     build without formatting
+//   gradlew build -PskipFormat         same, used inside Docker where nothing needs formatting
+// =====================================================================================================================
+
+spotless {
+    // LF on every operating system, like .editorconfig says (the default would be CRLF on Windows).
+    lineEndings = com.diffplug.spotless.LineEnding.UNIX
+    java {
+        target 'src/**/*.java'
+        // Static imports first, then java.*, then everything else (alphabetical inside every group).
+        importOrder('\\#', 'java', '')
+        eclipse().configFile('config/eclipse-formatter.xml')
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+    format 'config', {
+        target '*.gradle', '*.properties', 'src/**/*.yml', 'src/**/*.xml', 'config/*.xml'
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+}
+
+if (!project.hasProperty('skipFormat')) {
+    // Format BEFORE anything is compiled, so what gets compiled and tested is the formatted code.
+    tasks.matching { it.name in ['compileJava', 'compileTestJava', 'compileIntegrationTestJava'] }.configureEach {
+        dependsOn 'spotlessApply'
+    }
+} else {
+    // Docker build: no formatting, and "check" must not insist on it either.
+    tasks.matching { it.name.startsWith('spotless') && it.name.endsWith('Check') }.configureEach { enabled = false }
+}

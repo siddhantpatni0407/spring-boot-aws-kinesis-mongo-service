@@ -1,0 +1,37 @@
+meta {
+  name: 03 Publish raw - invalid JSON (dead letter)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/publish/raw?partitionKey=bad
+  body: text
+  auth: none
+}
+
+params:query {
+  partitionKey: bad
+}
+
+headers {
+  Content-Type: text/plain
+}
+
+body:text {
+  {"this is": not valid json
+}
+
+script:post-response {
+  test('status is 202 Accepted', function () {
+      expect(res.getStatus()).to.equal(202);
+  });
+}
+
+docs {
+  POST /api/publish/raw sends the body to Kinesis exactly as it is, without any validation. It simulates a broken producer.
+  
+  The consumer cannot parse this record, so it does not crash: the record is parked in the MongoDB collection failed_records with the reason. Check it with 08 Failed records.
+  
+  partitionKey decides the shard (same key = same shard). Default is raw-key.
+}

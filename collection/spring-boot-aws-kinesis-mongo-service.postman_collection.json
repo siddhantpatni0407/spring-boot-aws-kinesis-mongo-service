@@ -1,0 +1,395 @@
+{
+  "info": {
+    "name": "spring-boot-aws-kinesis-mongo-service",
+    "description": "Requests for every endpoint of the service.\n\nHow a test works:\n1. Run a publish request (01 to 04). The event goes INTO Kinesis and the answer is 202 Accepted.\n2. Wait one or two seconds. The consumer reads it from Kinesis and stores it in MongoDB. MongoDB keeps ONE document per device: an event of a known device UPDATES its document, an event of a new device INSERTS one.\n3. Run a read request (05 to 09). It reads FROM MongoDB.\n\nVariables (collection variables, change them under the Variables tab of the collection):\n- baseUrl: http://localhost:8080 (use http://localhost:8082 for a second running instance)\n- deviceId: device used by the publish and read requests\n- limit: number of events returned by the list requests (1 to 200)\n\nThe whole collection can be run with the Collection Runner. Run it in the given order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "deviceId", "value": "TAG-1001", "type": "string" },
+    { "key": "limit", "value": "20", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Kinesis Mongo Service",
+      "description": "All endpoints of the service in one folder, in the order you would use them.",
+      "item": [
+        {
+          "name": "01 Publish event",
+          "request": {
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"{{deviceId}}\",\n  \"type\": \"GEOLOCATION\",\n  \"latitude\": 47.1415,\n  \"longitude\": 9.5215,\n  \"batteryLevel\": 87\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/publish",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "publish" ]
+            },
+            "description": "POST /api/publish sends ONE event into the Kinesis stream. Only deviceId is required.\n\nMissing fields are filled in: eventId (random UUID), type (GEOLOCATION), timestamp (now).\n\nThe answer contains the shard and the sequence number Kinesis assigned. The event is NOT in MongoDB yet: wait one or two seconds and run 05 List events.\n\nRun it again (change batteryLevel in the body): the list still shows ONE entry for the device, with the new values. A new event of a known device updates its document.\n\nThe partition key is the deviceId, so all events of one device go to the same shard and keep their order."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 202 Accepted', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "pm.test('answer contains shard and sequence number', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.shardId).to.be.a('string');",
+                  "    pm.expect(body.sequenceNumber).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "02 Publish event for the update test device (run twice)",
+          "request": {
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"TAG-2000\",\n  \"latitude\": 1.0,\n  \"longitude\": 2.0,\n  \"batteryLevel\": 50\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/publish",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "publish" ]
+            },
+            "description": "Run this request twice or more. Change latitude, longitude or batteryLevel between the runs.\n\nAll events travel through Kinesis, but MongoDB ends up with ONE document for TAG-2000, because the MongoDB _id is the deviceId. The second event finds the existing document and UPDATES it instead of creating a new one.\n\nCheck it with 07 State of the update test device: one document with the values of the LAST event. createdAt is the first time the device was stored (never changes), updatedAt is the latest update.\n\nAn event with an older timestamp than the stored one is ignored, so add \"timestamp\": \"2000-01-01T00:00:00Z\" to see that the stored values stay."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 202 Accepted', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "03 Publish raw - invalid JSON (dead letter)",
+          "request": {
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "text/plain" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"this is\": not valid json",
+              "options": { "raw": { "language": "text" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/publish/raw?partitionKey=bad",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "publish", "raw" ],
+              "query": [ { "key": "partitionKey", "value": "bad" } ]
+            },
+            "description": "POST /api/publish/raw sends the body to Kinesis exactly as it is, without any validation. It simulates a broken producer.\n\nThe consumer cannot parse this record, so it does not crash: the record is parked in the MongoDB collection failed_records with the reason. Check it with 08 Failed records.\n\npartitionKey decides the shard (same key = same shard). Default is raw-key."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 202 Accepted', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "04 Publish event without deviceId (400)",
+          "request": {
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"latitude\": 47.1415,\n  \"longitude\": 9.5215\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/publish",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "publish" ]
+            },
+            "description": "Negative test: deviceId is the only required field. Nothing is sent to Kinesis.\n\nAn invalid JSON body such as {bad json answers 400 as well."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test('error message names the missing field', function () {",
+                  "    pm.expect(pm.response.json().error).to.eql('deviceId is required');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "05 List devices (latest state, newest first)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events?limit={{limit}}",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "events" ],
+              "query": [ { "key": "limit", "value": "{{limit}}" } ]
+            },
+            "description": "GET /api/events returns what the consumer stored in MongoDB: one entry per device holding its latest state, most recently updated first (sorted by receivedAt). limit is 1 to 200.\n\nFields worth knowing:\n- id: the deviceId, also the MongoDB _id\n- eventId: the last event that was applied to the device\n- eventTimestamp: when the device says it happened\n- receivedAt: when this service processed it (difference to eventTimestamp = end-to-end delay)\n- shardId, sequenceNumber: where in Kinesis it came from\n- createdAt: first time the device was stored, never changes\n- updatedAt: last time the device was updated by a newer event"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('every stored event has the audit timestamps', function () {",
+                  "    const events = pm.response.json();",
+                  "    pm.expect(events).to.be.an('array');",
+                  "    events.forEach(function (event) {",
+                  "        pm.expect(event.createdAt).to.be.a('string');",
+                  "        pm.expect(event.updatedAt).to.be.a('string');",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "06 State of one device",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/devices/{{deviceId}}/events?limit={{limit}}",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "devices", "{{deviceId}}", "events" ],
+              "query": [ { "key": "limit", "value": "{{limit}}" } ]
+            },
+            "description": "GET /api/devices/{deviceId}/events returns the stored state of ONE device (a list with one entry, empty when the device is unknown).\n\nThe device comes from the collection variable deviceId (default TAG-1001)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('at most one document per device, and it is the requested device', function () {",
+                  "    const events = pm.response.json();",
+                  "    pm.expect(events).to.be.an('array');",
+                  "    pm.expect(events.length).to.be.at.most(1);",
+                  "    events.forEach(function (event) {",
+                  "        pm.expect(event.deviceId).to.eql(pm.variables.get('deviceId'));",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "07 State of the update test device",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/devices/TAG-2000/events",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "devices", "TAG-2000", "events" ]
+            },
+            "description": "Use it after running 02 two or more times.\n\nThere must be exactly ONE document for TAG-2000 (id TAG-2000) with the values of the last event. createdAt is the first time the device was stored and stays, updatedAt is the latest update."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('the device is stored as exactly one document at most', function () {",
+                  "    const docs = pm.response.json();",
+                  "    pm.expect(docs.length).to.be.at.most(1);",
+                  "    docs.forEach(function (d) { pm.expect(d.id).to.eql('TAG-2000'); });",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "08 Failed records (dead letter)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/failed",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "failed" ]
+            },
+            "description": "GET /api/failed returns the records the consumer could not process, for example the one sent by 03 Publish raw.\n\nEach entry has the rawPayload, the reason, and where it came from (shardId, sequenceNumber)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('answer is a list', function () {",
+                  "    pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "09 Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stats",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "stats" ]
+            },
+            "description": "GET /api/stats returns two counters: storedEvents (documents in device_events, which is the number of devices because there is one document per device) and failedRecords (documents in failed_records). The quickest way to see whether published events arrive."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('both counters are numbers', function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.storedEvents).to.be.a('number');",
+                  "    pm.expect(body.failedRecords).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10 Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "actuator", "health" ]
+            },
+            "description": "GET /actuator/health returns {\"status\":\"UP\"} when the service and MongoDB are reachable, 503 with DOWN otherwise."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('service is UP', function () {",
+                  "    pm.expect(pm.response.json().status).to.eql('UP');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11 Unknown URL (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/does-not-exist",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "does-not-exist" ]
+            },
+            "description": "An unknown URL answers 404. The service logs ONE short WARN line, no stack trace."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404', function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12 Wrong HTTP method (405)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stats",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "api", "stats" ]
+            },
+            "description": "/api/stats only accepts GET. A POST answers 405 Method Not Allowed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 405', function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

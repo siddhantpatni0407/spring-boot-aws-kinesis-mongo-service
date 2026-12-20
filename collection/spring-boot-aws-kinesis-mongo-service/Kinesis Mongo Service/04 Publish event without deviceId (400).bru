@@ -1,0 +1,37 @@
+meta {
+  name: 04 Publish event without deviceId (400)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/publish
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "latitude": 47.1415,
+    "longitude": 9.5215
+  }
+}
+
+script:post-response {
+  test('status is 400', function () {
+      expect(res.getStatus()).to.equal(400);
+  });
+  test('error message names the missing field', function () {
+      expect(res.getBody().error).to.eql('deviceId is required');
+  });
+}
+
+docs {
+  Negative test: deviceId is the only required field. Nothing is sent to Kinesis.
+  
+  An invalid JSON body such as {bad json answers 400 as well.
+}

@@ -1,0 +1,46 @@
+meta {
+  name: 01 Publish event
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/publish
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "deviceId": "TAG-1001",
+    "type": "GEOLOCATION",
+    "latitude": 56.1415,
+    "longitude": 10.5215,
+    "batteryLevel": 87
+  }
+}
+
+script:post-response {
+  test('status is 202 Accepted', function () {
+      expect(res.getStatus()).to.equal(202);
+  });
+  test('answer contains shard and sequence number', function () {
+      const body = res.getBody();
+      expect(body.shardId).to.be.a('string');
+      expect(body.sequenceNumber).to.be.a('string');
+  });
+}
+
+docs {
+  POST /api/publish sends ONE event into the Kinesis stream. Only deviceId is required.
+  
+  Missing fields are filled in: eventId (random UUID), type (GEOLOCATION), timestamp (now).
+  
+  The answer contains the shard and the sequence number Kinesis assigned. The event is NOT in MongoDB yet: wait one or two seconds and run 05 List events.
+  
+  The partition key is the deviceId, so all events of one device go to the same shard and keep their order.
+}

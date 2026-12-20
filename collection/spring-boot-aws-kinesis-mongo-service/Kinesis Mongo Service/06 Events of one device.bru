@@ -1,0 +1,34 @@
+meta {
+  name: 06 Events of one device
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/devices/{{deviceId}}/events?limit={{limit}}
+  body: none
+  auth: none
+}
+
+params:query {
+  limit: {{limit}}
+}
+
+script:post-response {
+  test('status is 200', function () {
+      expect(res.getStatus()).to.equal(200);
+  });
+  test('all returned events belong to the device', function () {
+      const events = res.getBody();
+      expect(events).to.be.an('array');
+      events.forEach(function (event) {
+          expect(event.deviceId).to.eql(bru.getVar('deviceId'));
+      });
+  });
+}
+
+docs {
+  GET /api/devices/{deviceId}/events returns the stored events of ONE device, newest first (by the time the device reported).
+  
+  The device comes from the collection variable deviceId (default TAG-1001).
+}

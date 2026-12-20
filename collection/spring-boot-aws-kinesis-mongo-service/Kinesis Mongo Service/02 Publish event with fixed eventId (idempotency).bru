@@ -1,0 +1,39 @@
+meta {
+  name: 02 Publish event with fixed eventId (idempotency)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/publish
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "eventId": "postman-fixed-id-1",
+    "deviceId": "TAG-2000",
+    "latitude": 1.0,
+    "longitude": 2.0,
+    "batteryLevel": 50
+  }
+}
+
+script:post-response {
+  test('status is 202 Accepted', function () {
+      expect(res.getStatus()).to.equal(202);
+  });
+}
+
+docs {
+  Run this request twice or more.
+  
+  Both events travel through Kinesis, but MongoDB ends up with ONE document, because the MongoDB _id is the eventId. A redelivered event updates the same document instead of creating a duplicate.
+  
+  Check it with 07 Events of the idempotency test device: one document, createdAt is the first delivery (never changes), updatedAt is the latest delivery.
+}

@@ -1,0 +1,41 @@
+meta {
+  name: 05 List events (newest first)
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/events?limit={{limit}}
+  body: none
+  auth: none
+}
+
+params:query {
+  limit: {{limit}}
+}
+
+script:post-response {
+  test('status is 200', function () {
+      expect(res.getStatus()).to.equal(200);
+  });
+  test('every stored event has the audit timestamps', function () {
+      const events = res.getBody();
+      expect(events).to.be.an('array');
+      events.forEach(function (event) {
+          expect(event.createdAt).to.be.a('string');
+          expect(event.updatedAt).to.be.a('string');
+      });
+  });
+}
+
+docs {
+  GET /api/events returns the events the consumer stored in MongoDB, newest first (sorted by receivedAt). limit is 1 to 200.
+  
+  Fields worth knowing:
+  - id: the eventId, also the MongoDB _id
+  - eventTimestamp: when the device says it happened
+  - receivedAt: when this service processed it (difference to eventTimestamp = end-to-end delay)
+  - shardId, sequenceNumber: where in Kinesis it came from
+  - createdAt: first time stored, never changes
+  - updatedAt: last time written, moves when the same event is delivered again
+}

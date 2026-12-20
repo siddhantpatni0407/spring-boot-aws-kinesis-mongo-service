@@ -1,0 +1,26 @@
+meta {
+  name: 09 Stats
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/stats
+  body: none
+  auth: none
+}
+
+script:post-response {
+  test('status is 200', function () {
+      expect(res.getStatus()).to.equal(200);
+  });
+  test('both counters are numbers', function () {
+      const body = res.getBody();
+      expect(body.storedEvents).to.be.a('number');
+      expect(body.failedRecords).to.be.a('number');
+  });
+}
+
+docs {
+  GET /api/stats returns two counters: storedEvents (documents in device_events) and failedRecords (documents in failed_records). The quickest way to see whether published events arrive.
+}

@@ -1,0 +1,7 @@
+# Vulnerabilities that were looked at and are consciously NOT fixed. One per line: advisory id, then the reason.
+# scripts\check-vulnerabilities.ps1 shows these as ACCEPTED instead of failing.
+# Review this list every time you upgrade Spring Boot. The Spring Framework 6.2 entries were removed with the move to Spring Boot 4.2.1 (Spring Framework 7.1).
+
+
+# --- Wire (protobuf library) ----------------------------------------------------------------------------
+GHSA-7xpr-hc2w-34m9  wire-runtime 5.2.0 comes with the Kinesis client for its optional AWS Glue schema registry support. This service never decodes protobuf, so the vulnerable method is never called. The fix is a major upgrade (6.3.0) that the Kinesis client has not been tested with.

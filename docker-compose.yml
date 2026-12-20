@@ -1,0 +1,95 @@
+# Local stack for the Kinesis demo:
+#
+#   localstack    -> fake AWS (Kinesis + DynamoDB + CloudWatch) on http://localhost:4566
+#   mongo         -> MongoDB where the consumer stores the events
+#   mongo-express -> web UI to browse the MongoDB data: http://localhost:8081
+#   app           -> this Spring Boot service (http://localhost:8080)
+#
+# Start everything:            docker compose up --build
+# Only the dependencies:       docker compose up -d mongo localstack mongo-express
+#                              (then run the app from your IDE / ".\gradlew.bat bootRun")
+
+services:
+  localstack:
+    # Image versions are set in the file .env
+    image: ${LOCALSTACK_IMAGE}
+    container_name: demo-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      # Only start the AWS services we need.
+      - SERVICES=kinesis,dynamodb,cloudwatch
+      - AWS_DEFAULT_REGION=eu-west-1
+    healthcheck:
+      # The app waits for this, so it never starts before "AWS" is ready.
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongo:
+    image: ${MONGO_IMAGE}
+    container_name: demo-mongo
+    ports:
+      # Host port 27018 on purpose: avoids a clash with a MongoDB that may already run on your 27017.
+      - "27018:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Web UI for MongoDB. Open http://localhost:8081 and pick the database "device_details_db".
+  # Collections you will see there:
+  #   device_events, failed_records          -> the data written by the consumer
+  #   DATABASECHANGELOG, DATABASECHANGELOGLOCK -> what Liquibase applied (one document per changeset)
+  mongo-express:
+    image: ${MONGO_EXPRESS_IMAGE}
+    container_name: demo-mongo-express
+    restart: unless-stopped
+    ports:
+      - "8081:8081"
+    environment:
+      - ME_CONFIG_MONGODB_URL=mongodb://mongo:27017/
+      # Lets the UI list ALL databases, not only one. No password is needed for this local MongoDB.
+      - ME_CONFIG_MONGODB_ENABLE_ADMIN=true
+      # Local demo only: no login screen for the web UI. Never do this on a shared or public machine.
+      - ME_CONFIG_BASICAUTH=false
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      args:
+        GRADLE_IMAGE: ${GRADLE_IMAGE}
+        JRE_IMAGE: ${JRE_IMAGE}
+        APP_VERSION: ${APP_VERSION}
+    container_name: demo-app
+    ports:
+      - "8080:8080"
+    environment:
+      # Inside the compose network we use the service names, not localhost.
+      - MONGODB_URI=mongodb://mongo:27017/device_details_db
+      - DEMO_AWS_ENDPOINT=http://localstack:4566
+      - AWS_REGION=eu-west-1
+      - KINESIS_STREAM_NAME=demo-device-events
+      - KINESIS_APPLICATION_NAME=kinesis-demo-consumer
+      - KINESIS_CREATE_STREAM=true
+      - KINESIS_INITIAL_POSITION=TRIM_HORIZON
+      # Log level of our own code: INFO (default) or DEBUG to see every single record.
+      - APP_LOG_LEVEL=INFO
+    volumes:
+      # The rolling log file app.log shows up on your machine in ./logs
+      - ./logs:/app/logs
+    depends_on:
+      mongo:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+
+volumes:
+  mongo_data:

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Liquibase master changelog = the list of schema changes, applied in this order.
+
+    How it works:
+      * Every <changeSet> has a unique (id + author + file). Liquibase remembers the ones it has run in the
+        MongoDB collection "DATABASECHANGELOG", so each changeset runs exactly once per database.
+      * Never edit a changeset that has already been applied. Add a NEW file instead (003-..., 004-...).
+      * "DATABASECHANGELOGLOCK" stops two app instances from migrating at the same time.
+-->
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <include file="db/changelog/changes/001-create-device-events.xml"/>
+    <include file="db/changelog/changes/002-create-failed-records.xml"/>
+
+</databaseChangeLog>

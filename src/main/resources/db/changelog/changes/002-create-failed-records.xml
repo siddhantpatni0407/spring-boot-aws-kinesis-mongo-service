@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Collection "failed_records": the small dead-letter store (see FailedRecordDocument). -->
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:ext="http://www.liquibase.org/xml/ns/mongodb"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <changeSet id="004-create-failed-records-collection" author="sid">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <ext:collectionExists collectionName="failed_records"/>
+            </not>
+        </preConditions>
+        <ext:createCollection collectionName="failed_records"/>
+        <rollback>
+            <ext:dropCollection collectionName="failed_records"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="005-failed-records-index-failed-at" author="sid">
+        <!-- Lets you list the most recent failures quickly. -->
+        <ext:createIndex collectionName="failed_records">
+            <ext:keys>
+                { "failedAt": -1 }
+            </ext:keys>
+            <ext:options>
+                { "name": "idx_failed_at" }
+            </ext:options>
+        </ext:createIndex>
+        <rollback>
+            <ext:dropIndex collectionName="failed_records">
+                <ext:keys>
+                    { "failedAt": -1 }
+                </ext:keys>
+            </ext:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

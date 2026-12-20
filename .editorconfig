@@ -1,0 +1,20 @@
+# Standard formatting rules. IntelliJ IDEA and VS Code both read this file automatically.
+# This project deliberately does NOT use Google Java Format / Spotless.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.java]
+max_line_length = 120
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false

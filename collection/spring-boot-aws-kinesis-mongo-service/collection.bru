@@ -1,0 +1,30 @@
+meta {
+  name: spring-boot-aws-kinesis-mongo-service
+  seq: 1
+}
+
+auth {
+  mode: none
+}
+
+vars:pre-request {
+  baseUrl: http://localhost:8080
+  deviceId: TAG-1001
+  limit: 20
+}
+
+docs {
+  Requests for every endpoint of the service.
+  
+  How a test works:
+  1. Run a publish request (01 to 04). The event goes INTO Kinesis and the answer is 202 Accepted.
+  2. Wait one or two seconds. The consumer reads it from Kinesis and stores it in MongoDB.
+  3. Run a read request (05 to 09). It reads FROM MongoDB.
+  
+  Variables (collection variables, change them under the Variables tab of the collection):
+  - baseUrl: http://localhost:8080 (use http://localhost:8082 for a second running instance)
+  - deviceId: device used by the publish and read requests
+  - limit: number of events returned by the list requests (1 to 200)
+  
+  The whole collection can be run with the Collection Runner. Run it in the given order.
+}

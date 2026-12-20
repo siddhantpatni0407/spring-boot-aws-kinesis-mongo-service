@@ -1,0 +1,21 @@
+meta {
+  name: 12 Wrong HTTP method (405)
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/stats
+  body: none
+  auth: none
+}
+
+script:post-response {
+  test('status is 405', function () {
+      expect(res.getStatus()).to.equal(405);
+  });
+}
+
+docs {
+  /api/stats only accepts GET. A POST answers 405 Method Not Allowed.
+}

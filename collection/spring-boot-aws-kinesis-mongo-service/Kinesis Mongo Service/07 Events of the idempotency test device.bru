@@ -1,0 +1,27 @@
+meta {
+  name: 07 Events of the idempotency test device
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/devices/TAG-2000/events
+  body: none
+  auth: none
+}
+
+script:post-response {
+  test('status is 200', function () {
+      expect(res.getStatus()).to.equal(200);
+  });
+  test('the same eventId is stored at most once', function () {
+      const same = res.getBody().filter(function (e) { return e.id === 'pm-fixed-id-1'; });
+      expect(same.length).to.be.at.most(1);
+  });
+}
+
+docs {
+  Use it after running 02 Publish event with fixed eventId two or more times.
+  
+  There must be exactly ONE document with id postman-fixed-id-1. createdAt is the first delivery and stays, updatedAt is the latest delivery.
+}

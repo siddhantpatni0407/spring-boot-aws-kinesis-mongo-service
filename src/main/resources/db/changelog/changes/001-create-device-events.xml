@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Collection "device_events": one document per Kinesis event (see DeviceEventDocument). -->
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:ext="http://www.liquibase.org/xml/ns/mongodb"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <changeSet id="001-create-device-events-collection" author="sid">
+        <!--
+            If the collection already exists (for example created by an earlier version of this demo),
+            do not fail: mark this changeset as executed and carry on.
+        -->
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <ext:collectionExists collectionName="device_events"/>
+            </not>
+        </preConditions>
+        <ext:createCollection collectionName="device_events"/>
+        <rollback>
+            <ext:dropCollection collectionName="device_events"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="002-device-events-index-device-time" author="sid">
+        <!--
+            Serves GET /api/devices/{deviceId}/events (filter by deviceId, newest first).
+            The leading "deviceId" key also covers plain "find by deviceId" queries.
+            createIndex with identical keys and options is a no-op in MongoDB, so re-running is safe.
+        -->
+        <ext:createIndex collectionName="device_events">
+            <ext:keys>
+                { "deviceId": 1, "eventTimestamp": -1 }
+            </ext:keys>
+            <ext:options>
+                { "name": "idx_device_time" }
+            </ext:options>
+        </ext:createIndex>
+        <rollback>
+            <ext:dropIndex collectionName="device_events">
+                <ext:keys>
+                    { "deviceId": 1, "eventTimestamp": -1 }
+                </ext:keys>
+            </ext:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="003-device-events-index-received-at" author="sid">
+        <!-- Serves GET /api/events (newest stored events first). -->
+        <ext:createIndex collectionName="device_events">
+            <ext:keys>
+                { "receivedAt": -1 }
+            </ext:keys>
+            <ext:options>
+                { "name": "idx_received_at" }
+            </ext:options>
+        </ext:createIndex>
+        <rollback>
+            <ext:dropIndex collectionName="device_events">
+                <ext:keys>
+                    { "receivedAt": -1 }
+                </ext:keys>
+            </ext:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
